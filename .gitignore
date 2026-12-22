@@ -3,8 +3,15 @@ __pycache__/
 *.py[cod]
 *$py.class
 
+# Packaging / build artifacts
+build/
+dist/
+*.egg-info/
+
 # Caches and test artifacts
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
 .coverage
 htmlcov/
 *.log
@@ -27,7 +34,8 @@ env/
 .DS_Store
 Thumbs.db
 
-# Audio / media outputs (regenerated via CLI / ADK Web)
+# Generated session outputs (reports, scorecards, debrief audio)
+outputs/
 *.wav
 *.mp3
 *.webm

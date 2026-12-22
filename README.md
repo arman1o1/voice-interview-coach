@@ -1,28 +1,34 @@
 # VoiceMock: Live Interactive Technical Interviewer & Coach
 
-VoiceMock is an autonomous, real-time spoken technical interviewer and coaching agent built with Google ADK (Agent Development Kit) and Gemini Live API models. It conducts realistic, interactive mock interviews (covering System Design and Architecture), asks clarifying follow-ups, silently scores candidate performance in the background against industry rubrics, and generates an executive debrief package: a structured Markdown scorecard, a machine-readable JSON evaluation, and a synthesized two-speaker post-interview audio debrief between the interviewer and a hiring manager.
+[![CI](https://github.com/arman1o1/voice-interview-coach/actions/workflows/ci.yml/badge.svg)](https://github.com/arman1o1/voice-interview-coach/actions/workflows/ci.yml)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+VoiceMock is a technical System Design interviewer and coaching agent built with **Google ADK (Agent Development Kit)** and the **Gemini Live / TTS APIs**. It runs a structured 4-phase interview, silently scores answers against curated engineering rubrics via ADK lifecycle callbacks, and exports a full debrief package:
+
+- `candidate_evaluation_report.md` – structured Markdown scorecard with rubric breakdown, strengths, and coaching areas
+- `evaluation_scorecard.json` – typed Pydantic v2 JSON payload with full audit trail
+- `interview_debrief.wav` – 24 kHz 16-bit mono dual-speaker debrief podcast (`Kore` as Lead Interviewer, `Puck` as Bar Raiser; deterministic offline fallback when running locally)
 
 ## Architecture
 
-VoiceMock implements a hierarchical coordinator-specialist agent architecture:
-
 ```mermaid
 flowchart TD
-    subgraph CandidateInteraction ["1. Live Spoken Interview Session"]
-        LiveAudio["Candidate Spoken Audio\n(Mic / ADK Web UI / CLI Replay)"]
-        InterviewerAgent["VoiceMock Coordinator\n(gemini-2.5-flash-native-audio-preview)"]
+    subgraph CandidateInteraction ["1. Interview Session"]
+        LiveAudio["Candidate Input\n(ADK Web Mic / Interactive CLI / Mock)"]
+        InterviewerAgent["VoiceMock Coordinator\n(gemini-live-1)"]
     end
 
     subgraph AssessmentPipeline ["2. Silent Evaluation & Guardrails"]
-        BeforeCallback["before_tool_callback\n(Input sanitization & rubric boundary guard)"]
-        RubricTool["evaluate_candidate_response\n(Curated criteria scoring in tool_context.state)"]
-        AfterCallback["after_tool_callback\n(Score provenance injection & telemetry)"]
-        ReportTool["save_evaluation_report\n(Exports candidate_evaluation_report.md + JSON)"]
+        BeforeCallback["before_tool_callback\n(Score clamping 1-5 & enum normalization)"]
+        RubricTool["evaluate_candidate_response\n(Curated rubric scoring in tool_context.state)"]
+        AfterCallback["after_tool_callback\n(Audit trail & telemetry logging)"]
+        ReportTool["save_candidate_evaluation_report\n(Exports Markdown + JSON scorecard)"]
     end
 
     subgraph AudioDebriefPipeline ["3. Multi-Speaker Debrief Audio"]
-        DebriefAgent["Debrief Producer Sub-Agent\n(AgentTool: gemini-2.5-flash)"]
-        TTS["synthesize_debrief_audio\n(gemini-2.5-flash-preview-tts)"]
+        DebriefAgent["Debrief Producer Sub-Agent\n(AgentTool: gemini-3.5-flash-lite)"]
+        TTS["synthesize_debrief_audio\n(gemini-3.8-flash-tts / offline PCM)"]
         AudioFile["interview_debrief.wav\n(Interviewer Kore + Bar Raiser Puck)"]
     end
 
@@ -36,80 +42,95 @@ flowchart TD
     TTS --> AudioFile
 ```
 
-## Core Course Concepts Applied
-
-1. **Native Audio Bidirectional Streaming**: Powered by `gemini-2.5-flash-native-audio-preview-09-2025` for natural, low-latency conversational cadence without separate STT $\rightarrow$ LLM $\rightarrow$ TTS lag.
-2. **Coordinator-Dispatcher / Silent Background Worker**: The interviewer engages naturally via spoken dialogue while running silent rubric evaluations in the background, speaking only concise status updates to prevent candidate distraction.
-3. **Programmatic Lifecycle Interceptors**:
-   - `before_tool_callback`: Validates scoring criteria boundaries (clamping 1–5), sanitizes inputs, and prevents hallucinations.
-   - `after_tool_callback`: Updates `tool_context.state['rubric_audit_trail']` and tracks cumulative stage progression.
-4. **Typed Schema Data Contracts**: Pydantic v2 schemas (`RubricScore`, `CandidateEvaluation`, `DebriefScript`) ensuring deterministic data exchange between interview stages.
-5. **Multi-Speaker Speech Synthesis**: Google GenAI SDK with `gemini-2.5-flash-preview-tts` and `MultiSpeakerVoiceConfig`, pairing two distinct voice personas (`Kore` as Lead Interviewer, `Puck` as Engineering Bar Raiser) in a 24 kHz 16-bit mono PCM WAV podcast.
-
 ## Project Structure
 
 ```text
 voice-interview-coach/
-├── agents/
-│   ├── interview_agent.py        # Root coordinator running live interview and assessment
-│   └── debrief_agent.py          # Specialist sub-agent generating dual-speaker audio recap
-├── tools/
-│   ├── rubric_tools.py           # Custom evaluation and scoring functions against rubric bank
-│   ├── callbacks.py              # ADK before/after tool interceptors for state & provenance
-│   ├── report_tools.py           # Markdown scorecard and JSON artifact persistence
-│   └── audio_tools.py            # 24 kHz WAV audio synthesis using Gemini TTS
-├── bank/
-│   └── interview_questions.json     # Curated system design scenarios (Rate Limiter, TinyURL, Notification)
-├── tests/
-│   ├── test_schemas.py           # Pydantic contract validation tests
-│   ├── test_tools.py             # Unit tests for scoring calculations, callbacks, and audio
-│   └── test_pipeline.py          # End-to-end simulated and live Gemini API pipeline tests
-├── agent.py                      # Standard Google ADK Web entrypoint
-├── cli.py                        # Headless CLI entrypoint (mock, live-eval, interactive)
-├── schemas.py                    # Pydantic models for scores, sessions, and debrief transcripts
-├── requirements.txt              # Project dependencies
-├── candidate_evaluation_report.md # Generated evaluation report artifact
-├── evaluation_scorecard.json     # Generated machine-readable scorecard artifact
-├── interview_debrief.wav         # Synthesized 24 kHz dual-speaker debrief audio
-└── README.md                     # Project documentation
+├── .github/workflows/ci.yml            # Ruff, mypy, pytest, and CLI smoke CI (Python 3.10-3.12)
+├── src/voice_interview_coach/
+│   ├── agents/
+│   │   ├── interview_agent.py          # Lazy Google ADK root coordinator builder
+│   │   └── debrief_agent.py            # Lazy Google ADK dual-speaker debrief sub-agent
+│   ├── bank/
+│   │   └── interview_questions.json    # Curated scenarios (rate-limiter, url-shortener, notification-service)
+│   ├── tools/
+│   │   ├── rubric_tools.py             # Scenario bank loader & silent rubric evaluator
+│   │   ├── callbacks.py                # ADK before/after tool guardrails & audit trail
+│   │   ├── report_tools.py             # Markdown (escaped tables) & JSON scorecard export
+│   │   └── audio_tools.py              # Gemini multi-speaker TTS & synthetic 24 kHz WAV fallback
+│   ├── schemas.py                      # Typed Pydantic v2 data contracts
+│   └── cli.py                          # `voicemock` CLI (mock, interactive, live-eval)
+├── tests/                              # Offline CPU-runnable pytest suite
+├── agent.py                            # Root Google ADK Web UI entrypoint (`adk web`; requires `[adk]`)
+├── pyproject.toml                      # PEP 621 packaging, CLI entrypoint, Ruff & mypy config
+├── LICENSE                             # MIT License
+└── README.md
 ```
 
-## How to Run
+## Installation
 
-### 1. Prerequisites & Environment
-Ensure `GEMINI_API_KEY` is configured in your workspace environment or in `.env`:
+### Core Offline CLI & Development Tools
+Runs deterministic mock simulations, interactive terminal interviews, report exports, synthetic WAV audio, and the full offline test suite with no API key required:
+
+```bash
+pip install -e ".[dev]"
+```
+
+### Full Live Voice & Gemini ADK Stack
+Adds `google-adk` and `google-genai` for `adk web` live voice streaming and `--mode live-eval`:
+
+```bash
+pip install -e ".[all]"
+```
+
+Configure your API key in `.env` (see `.env.example`) when using live modes:
+
 ```bash
 GEMINI_API_KEY="your-gemini-api-key"
 ```
 
-### 2. Run Deterministic Mock Simulation
-Simulates candidate answers across all 4 interview phases without consuming API quotas:
+## Usage
+
+### List Available Scenarios
 ```bash
-python cli.py --mode mock --scenario rate-limiter
+voicemock --list-scenarios
 ```
 
-### 3. Run Live Gemini API Assessment & Multi-Speaker Audio Synthesis
-Executes real LLM evaluation using `gemini-2.5-flash` and synthesizes 2-speaker audio using `gemini-2.5-flash-preview-tts`:
+### 1. Deterministic Offline Mock Simulation
+Runs all 4 interview phases offline (zero API calls) and writes deliverables into `outputs/`:
 ```bash
-python cli.py --mode live-eval --scenario rate-limiter
+voicemock --mode mock --scenario rate-limiter --candidate "Jordan Smith" --output-dir outputs
+```
+Supported scenarios: `rate-limiter`, `url-shortener`, `notification-service`.
+
+### 2. Interactive Terminal Interview
+Conducts a turn-by-turn 4-phase terminal interview with transparent heuristic rubric scoring and exports the scorecard and debrief audio:
+```bash
+voicemock --mode interactive --scenario url-shortener --candidate "Alex Rivera" --output-dir outputs
 ```
 
-### 4. Run Live Spoken Audio via Google ADK Web UI
-Launch the interactive web microphone interface:
+### 3. Live Gemini API Evaluation & Multi-Speaker TTS
+Requires `GEMINI_API_KEY` and `voice-interview-coach[adk]`:
+```bash
+voicemock --mode live-eval --scenario rate-limiter --candidate "Elena Rostova" --output-dir outputs
+```
+
+### 4. Live Spoken Audio via Google ADK Web UI
+Requires `GEMINI_API_KEY` and `voice-interview-coach[adk]`:
 ```bash
 adk web
 ```
-Select `voice_interview_coordinator` from the dropdown to speak directly to the interviewer.
+Select `voice_interview_coordinator` from the UI dropdown to speak directly with VoiceMock.
 
-### 5. Run Automated Test Suite
-Run all 12 unit, integration, and live Gemini API pipeline tests:
+## Development & Verification
+
 ```bash
-python -m pytest tests/ -v
+ruff check src tests agent.py
+ruff format --check src tests agent.py
+mypy
+pytest -v
 ```
 
-## Generated Deliverables
+## License
 
-- **Live Spoken Audio Session**: Interactive interview experience via ADK Web UI (`adk web`) or interactive CLI.
-- **Candidate Evaluation Report**: [`candidate_evaluation_report.md`](file:///c:/Users/admin/Downloads/Coursera/Deeplearning.ai/Building%20Live%20Voice%20Agents%20with%20Google’s%20ADK/Projects/voice-interview-coach/candidate_evaluation_report.md) with 10-dimension rubric breakdown, qualitative critique, and hiring recommendation.
-- **Evaluation Scorecard Data**: [`evaluation_scorecard.json`](file:///c:/Users/admin/Downloads/Coursera/Deeplearning.ai/Building%20Live%20Voice%20Agents%20with%20Google’s%20ADK/Projects/voice-interview-coach/evaluation_scorecard.json) typed machine payload for tracking.
-- **Debrief Audio Podcast**: [`interview_debrief.wav`](file:///c:/Users/admin/Downloads/Coursera/Deeplearning.ai/Building%20Live%20Voice%20Agents%20with%20Google’s%20ADK/Projects/voice-interview-coach/interview_debrief.wav) 24 kHz 16-bit mono WAV featuring `Kore` (Lead Interviewer) and `Puck` (Bar Raiser).
+MIT – see [LICENSE](LICENSE).
