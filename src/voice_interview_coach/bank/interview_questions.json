@@ -18,10 +18,10 @@
       "suggested_questions": {
         "requirements": [
           "What criteria will you use to identify and segment clients (IP, API token, user ID)?",
-          "What should happen when the rate limiter is unavailable or slow—fail open or fail closed?"
+          "What should happen when the rate limiter is unavailable or slow – fail open or fail closed?"
         ],
         "high_level_design": [
-          "Where in the request pipeline would you place the rate limiter—at the API Gateway, sidecar, or reverse proxy?",
+          "Where in the request pipeline would you place the rate limiter – at the API Gateway, sidecar, or reverse proxy?",
           "What data store and algorithmic pattern (Token Bucket, Leaky Bucket, Sliding Window Log, Sliding Window Counter) would you pick?"
         ],
         "deep_dive": [

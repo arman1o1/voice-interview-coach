@@ -1,54 +1,48 @@
-"""
-Unit tests for VoiceMock Pydantic schemas and question bank loading.
-"""
+"""Unit tests for VoiceMock Pydantic schemas and bundled question bank."""
+
+from __future__ import annotations
 
 import json
-import pathlib
-import sys
+from importlib import resources
+
 import pytest
-
-PROJECT_DIR = pathlib.Path(__file__).parent.parent.resolve()
-if str(PROJECT_DIR) not in sys.path:
-    sys.path.insert(0, str(PROJECT_DIR))
-
 from pydantic import ValidationError
-from schemas import (
-    InterviewPhase,
-    RubricCategory,
-    HireRecommendation,
-    RubricScore,
-    SystemDesignScenario,
+
+from voice_interview_coach.schemas import (
+    AuditEntry,
     CandidateEvaluation,
     DebriefDialogueTurn,
     DebriefScript,
-    AuditEntry
+    HireRecommendation,
+    InterviewPhase,
+    RubricCategory,
+    RubricScore,
+    SystemDesignScenario,
 )
 
 
-PROJECT_DIR = pathlib.Path(__file__).parent.parent.resolve()
-
-
-def test_question_bank_loads_and_validates():
-    """Verify that all scenarios in interview_questions.json conform to SystemDesignScenario."""
-    bank_path = PROJECT_DIR / "bank" / "interview_questions.json"
-    assert bank_path.exists(), f"Missing question bank file at {bank_path}"
-
-    with open(bank_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
+def test_question_bank_loads_and_validates() -> None:
+    """Verify all bundled scenarios conform to SystemDesignScenario."""
+    raw_text = (
+        resources.files("voice_interview_coach.bank")
+        .joinpath("interview_questions.json")
+        .read_text(encoding="utf-8")
+    )
+    data = json.loads(raw_text)
 
     assert "scenarios" in data
     assert len(data["scenarios"]) >= 3
 
     for raw in data["scenarios"]:
         scenario = SystemDesignScenario.model_validate(raw)
-        assert scenario.scenario_id in ["rate-limiter", "url-shortener", "notification-service"]
+        assert scenario.scenario_id in {"rate-limiter", "url-shortener", "notification-service"}
         assert len(scenario.functional_requirements) > 0
         assert len(scenario.suggested_questions) == 4
         assert len(scenario.rubric_guidelines) == 4
 
 
-def test_rubric_score_bounds_and_enums():
-    """Test valid and invalid rubric score validation."""
+def test_rubric_score_bounds_and_enums() -> None:
+    """Test valid and out-of-bounds rubric score validation."""
     score = RubricScore(
         phase=InterviewPhase.REQUIREMENTS,
         category=RubricCategory.COMMUNICATION,
@@ -56,62 +50,56 @@ def test_rubric_score_bounds_and_enums():
         criterion="Scale probing",
         justification="Asked insightful clarifying questions regarding QPS and write ratio.",
         strengths=["Clear articulation"],
-        growth_areas=["Could clarify SLA expectations"]
+        growth_areas=["Could clarify SLA expectations"],
     )
     assert score.score == 4
     assert score.category == RubricCategory.COMMUNICATION
 
-    # Test out of bounds score (< 1)
     with pytest.raises(ValidationError):
         RubricScore(
             phase=InterviewPhase.REQUIREMENTS,
             category=RubricCategory.COMMUNICATION,
             score=0,
             criterion="Too low",
-            justification="Invalid score"
+            justification="Invalid score",
         )
 
-    # Test out of bounds score (> 5)
     with pytest.raises(ValidationError):
         RubricScore(
             phase=InterviewPhase.REQUIREMENTS,
             category=RubricCategory.COMMUNICATION,
             score=6,
             criterion="Too high",
-            justification="Invalid score"
+            justification="Invalid score",
         )
 
 
-def test_candidate_evaluation_computation():
-    """Test automatic overall score and recommendation calculation."""
+@pytest.mark.parametrize(
+    ("raw_scores", "expected_rec"),
+    [
+        ([5, 5, 4], HireRecommendation.STRONG_HIRE),
+        ([4, 4, 4], HireRecommendation.HIRE),
+        ([3, 3, 4], HireRecommendation.LEANING_HIRE),
+        ([2, 3, 2], HireRecommendation.LEANING_NO_HIRE),
+        ([1, 2, 1], HireRecommendation.NO_HIRE),
+        ([], HireRecommendation.NO_HIRE),
+    ],
+)
+def test_candidate_evaluation_thresholds(
+    raw_scores: list[int], expected_rec: HireRecommendation
+) -> None:
+    """Verify automatic overall score and recommendation calibration thresholds."""
     scores = [
         RubricScore(
             phase=InterviewPhase.REQUIREMENTS,
             category=RubricCategory.COMMUNICATION,
-            score=5,
-            criterion="Proactive requirement probing",
-            justification="Excellent inquiry into scale constraints.",
-            strengths=["Clarified QPS early"],
-            growth_areas=[]
-        ),
-        RubricScore(
-            phase=InterviewPhase.HIGH_LEVEL_DESIGN,
-            category=RubricCategory.ARCHITECTURE,
-            score=4,
-            criterion="Component separation",
-            justification="Solid high-level diagram with clean API Gateway decoupling.",
-            strengths=["Clean gateway separation"],
-            growth_areas=["Storage could be detailed further"]
-        ),
-        RubricScore(
-            phase=InterviewPhase.DEEP_DIVE,
-            category=RubricCategory.SCALABILITY,
-            score=4,
-            criterion="Concurrency resolution",
-            justification="Good discussion of Redis Lua scripts for atomicity.",
-            strengths=["Understood race conditions"],
-            growth_areas=[]
+            score=s,
+            criterion="Test criterion",
+            justification="Test justification",
+            strengths=["Clear framing"],
+            growth_areas=["More metrics"],
         )
+        for s in raw_scores
     ]
 
     evaluation = CandidateEvaluation.compute_from_scores(
@@ -123,33 +111,35 @@ def test_candidate_evaluation_computation():
             AuditEntry(
                 timestamp="2026-11-03T12:00:00Z",
                 event="session_started",
-                phase=InterviewPhase.REQUIREMENTS.value
+                phase=InterviewPhase.REQUIREMENTS.value,
             )
-        ]
+        ],
     )
 
-    assert evaluation.overall_score == 4.33
-    assert evaluation.hire_recommendation == HireRecommendation.HIRE
-    assert len(evaluation.key_strengths) >= 2
+    assert evaluation.hire_recommendation == expected_rec
+    assert "Alex Doe" in evaluation.executive_summary
     assert len(evaluation.audit_trail) == 1
 
 
-def test_debrief_script_formatting():
-    """Test text serialization of debrief turns."""
+def test_debrief_script_formatting_and_speaker_validation() -> None:
+    """Test text serialization and strict speaker validation of debrief turns."""
     script = DebriefScript(
         scenario_title="Distributed API Rate Limiter",
         hire_recommendation="Hire",
         turns=[
             DebriefDialogueTurn(
                 speaker="Interviewer",
-                dialogue="Alex showed great understanding of token bucket rate limiting today."
+                dialogue="Alex showed great understanding of token bucket rate limiting today.",
             ),
             DebriefDialogueTurn(
                 speaker="Bar Raiser",
-                dialogue="Agreed! Especially their use of Redis Lua scripts to avoid race conditions."
-            )
-        ]
+                dialogue="Agreed! Especially their use of Redis Lua scripts to avoid race conditions.",
+            ),
+        ],
     )
     formatted = script.to_formatted_text()
     assert "Interviewer: Alex showed great" in formatted
     assert "Bar Raiser: Agreed! Especially" in formatted
+
+    with pytest.raises(ValidationError):
+        DebriefDialogueTurn(speaker="RandomHost", dialogue="Invalid speaker")  # type: ignore[arg-type]
